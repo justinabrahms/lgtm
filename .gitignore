@@ -1,0 +1,19 @@
+# Data volumes
+*-data/
+
+# Environment variables
+.env
+
+# Docker
+.docker/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

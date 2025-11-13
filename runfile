@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+set -e
+
+PORTS=(3000 3100 3200 4317 4318 8888 8889 9090)
+PORT_NAMES=("Grafana" "Loki" "Tempo" "OTLP-gRPC" "OTLP-HTTP" "OTEL-Metrics" "OTEL-Exporter" "Prometheus")
+
+get_container_for_port() {
+    local port=$1
+    # Find containers with this port mapped
+    docker ps --format '{{.ID}}|{{.Names}}|{{.Ports}}' 2>/dev/null | while IFS='|' read -r id name ports; do
+        if echo "$ports" | grep -q "0.0.0.0:$port->"; then
+            echo "$id|$name"
+            return 0
+        fi
+    done
+}
+
+get_compose_project() {
+    local container_id=$1
+    docker inspect "$container_id" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || echo ""
+}
+
+get_compose_working_dir() {
+    local container_id=$1
+    docker inspect "$container_id" --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' 2>/dev/null || echo ""
+}
+
+check_ports() {
+    echo "Checking for port conflicts..."
+    local conflicts=0
+    local compose_projects=""
+    local containers_to_stop=""
+    local pids_to_kill=""
+
+    for i in "${!PORTS[@]}"; do
+        local port="${PORTS[$i]}"
+        local name="${PORT_NAMES[$i]}"
+
+        # Check if port is in use (macOS compatible)
+        local pid=$(lsof -ti tcp:$port 2>/dev/null || true)
+
+        if [ -n "$pid" ]; then
+            conflicts=$((conflicts + 1))
+            local process=$(ps -p $pid -o comm= 2>/dev/null || echo "unknown")
+
+            # Check if this is a Docker container
+            local container_info=$(get_container_for_port "$port")
+
+            if [ -n "$container_info" ]; then
+                local container_id=$(echo "$container_info" | cut -d'|' -f1)
+                local container_name=$(echo "$container_info" | cut -d'|' -f2)
+                local compose_project=$(get_compose_project "$container_id")
+                local compose_dir=$(get_compose_working_dir "$container_id")
+
+                if [ -n "$compose_project" ]; then
+                    echo "  ❌ Port $port ($name) is used by Docker container '$container_name' (compose project: $compose_project)"
+                    # Store as: project|dir
+                    if ! echo "$compose_projects" | grep -q "^$compose_project|"; then
+                        compose_projects="${compose_projects}${compose_project}|${compose_dir}"$'\n'
+                    fi
+                else
+                    echo "  ❌ Port $port ($name) is used by Docker container '$container_name' (ID: ${container_id:0:12})"
+                    # Store as: id|name
+                    containers_to_stop="${containers_to_stop}${container_id}|${container_name}"$'\n'
+                fi
+            else
+                echo "  ❌ Port $port ($name) is in use by PID $pid ($process)"
+                # Store as: pid|process
+                pids_to_kill="${pids_to_kill}${pid}|${process}"$'\n'
+            fi
+        else
+            echo "  ✅ Port $port ($name) is available"
+        fi
+    done
+
+    if [ $conflicts -gt 0 ]; then
+        echo ""
+        echo "⚠️  Found $conflicts port conflict(s)"
+        echo ""
+        echo "To fix, run these commands:"
+        echo ""
+
+        # Show compose project commands
+        if [ -n "$compose_projects" ]; then
+            echo "Stop Docker Compose projects:"
+            echo "$compose_projects" | while IFS='|' read -r project dir; do
+                if [ -n "$project" ]; then
+                    if [ -n "$dir" ] && [ -d "$dir" ]; then
+                        echo "  cd $dir && docker-compose down  # Project: $project"
+                    else
+                        echo "  docker-compose -p $project down  # Project: $project"
+                    fi
+                fi
+            done
+            echo ""
+        fi
+
+        # Show standalone container commands
+        if [ -n "$containers_to_stop" ]; then
+            echo "Stop standalone Docker containers:"
+            echo "$containers_to_stop" | while IFS='|' read -r container_id container_name; do
+                if [ -n "$container_id" ]; then
+                    echo "  docker stop $container_name  # or: docker stop ${container_id:0:12}"
+                fi
+            done
+            echo ""
+        fi
+
+        # Show process kill commands
+        if [ -n "$pids_to_kill" ]; then
+            echo "Kill non-Docker processes:"
+            echo "$pids_to_kill" | while IFS='|' read -r pid process; do
+                if [ -n "$pid" ]; then
+                    echo "  kill $pid  # $process"
+                fi
+            done
+            echo ""
+        fi
+
+        return 1
+    else
+        echo ""
+        echo "✅ All ports are available!"
+        return 0
+    fi
+}
+
+start() {
+    echo "Starting LGTM stack..."
+
+    if ! check_ports; then
+        echo ""
+        read -p "Ports are in conflict. Continue anyway? (y/N) " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            echo "Aborted."
+            exit 1
+        fi
+    fi
+
+    echo ""
+    docker-compose up -d
+    echo ""
+    echo "✅ LGTM stack started!"
+    echo ""
+    echo "Services available at:"
+    echo "  Grafana:     http://localhost:3000"
+    echo "  Prometheus:  http://localhost:9090"
+    echo "  Tempo:       http://localhost:3200"
+    echo "  Loki:        http://localhost:3100"
+    echo "  OTLP gRPC:   localhost:4317"
+    echo "  OTLP HTTP:   http://localhost:4318"
+    echo ""
+    echo "Send OTEL data to localhost:4317 (gRPC) or localhost:4318 (HTTP)"
+}
+
+stop() {
+    echo "Stopping LGTM stack..."
+    docker-compose down
+    echo "✅ LGTM stack stopped!"
+}
+
+restart() {
+    stop
+    start
+}
+
+logs() {
+    docker-compose logs -f "$@"
+}
+
+status() {
+    docker-compose ps
+}
+
+clean() {
+    echo "Stopping and removing all volumes..."
+    docker-compose down -v
+    echo "✅ Clean complete! All data has been removed."
+}
+
+usage() {
+    cat << EOF
+LGTM Stack Runner
+
+Usage: ./runfile <command>
+
+Commands:
+  start       Start the LGTM stack (checks for port conflicts)
+  stop        Stop the LGTM stack
+  restart     Restart the LGTM stack
+  logs [svc]  Show logs (optionally for specific service)
+  status      Show status of all services
+  clean       Stop and remove all volumes (fresh start)
+  check       Check for port conflicts only
+  help        Show this help message
+
+Examples:
+  ./runfile start
+  ./runfile logs otel-collector
+  ./runfile stop
+  ./runfile clean
+
+EOF
+}
+
+case "${1:-}" in
+    start)
+        start
+        ;;
+    stop)
+        stop
+        ;;
+    restart)
+        restart
+        ;;
+    logs)
+        shift
+        logs "$@"
+        ;;
+    status)
+        status
+        ;;
+    clean)
+        clean
+        ;;
+    check)
+        check_ports
+        ;;
+    help|--help|-h)
+        usage
+        ;;
+    *)
+        echo "Error: Unknown command '${1:-}'"
+        echo ""
+        usage
+        exit 1
+        ;;
+esac
