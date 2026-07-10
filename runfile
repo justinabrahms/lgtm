@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-PORTS=(3000 3100 3200 4317 4318 8888 8889 9090)
+PORTS=(3000 3101 3299 4317 4318 8888 8889 9090)
 PORT_NAMES=("Grafana" "Loki" "Tempo" "OTLP-gRPC" "OTLP-HTTP" "OTEL-Metrics" "OTEL-Exporter" "Prometheus")
 
 get_container_for_port() {
@@ -146,8 +146,8 @@ start() {
     echo "Services available at:"
     echo "  Grafana:     http://localhost:3000"
     echo "  Prometheus:  http://localhost:9090"
-    echo "  Tempo:       http://localhost:3200"
-    echo "  Loki:        http://localhost:3100"
+    echo "  Tempo:       http://localhost:3299"
+    echo "  Loki:        http://localhost:3101"
     echo "  OTLP gRPC:   localhost:4317"
     echo "  OTLP HTTP:   http://localhost:4318"
     echo ""

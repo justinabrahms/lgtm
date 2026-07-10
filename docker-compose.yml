@@ -2,6 +2,7 @@ services:
   # OpenTelemetry Collector - receives OTEL data
   otel-collector:
     image: otel/opentelemetry-collector-contrib:latest
+    restart: unless-stopped
     command: ["--config=/etc/otel-collector-config.yml"]
     volumes:
       - ./otel-collector-config.yml:/etc/otel-collector-config.yml
@@ -15,14 +16,15 @@ services:
 
   # Tempo - distributed tracing
   tempo:
-    image: grafana/tempo:latest
+    image: grafana/tempo:2.6.1
+    restart: unless-stopped
     command: ["-config.file=/etc/tempo.yml"]
     user: "0:0"
     volumes:
       - ./tempo.yml:/etc/tempo.yml
       - tempo-data:/tmp/tempo
     ports:
-      - "3200:3200"   # tempo
+      - "3299:3200"   # tempo
       - "4317"        # otlp grpc
     networks:
       - lgtm
@@ -30,9 +32,10 @@ services:
   # Loki - log aggregation
   loki:
     image: grafana/loki:latest
+    restart: unless-stopped
     command: -config.file=/etc/loki/loki-config.yaml
     ports:
-      - "3100:3100"
+      - "3101:3100"
     volumes:
       - loki-data:/loki
       - ./loki-config.yaml:/etc/loki/loki-config.yaml
@@ -42,6 +45,7 @@ services:
   # Prometheus - metrics (lighter alternative to Mimir)
   prometheus:
     image: prom/prometheus:latest
+    restart: unless-stopped
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
@@ -57,6 +61,7 @@ services:
   # Grafana - visualization
   grafana:
     image: grafana/grafana:latest
+    restart: unless-stopped
     ports:
       - "3000:3000"
     environment:
@@ -66,6 +71,8 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+      - ./grafana/provisioning/dashboards/lgtm.yaml:/etc/grafana/provisioning/dashboards/lgtm.yaml
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
     networks:
       - lgtm
 

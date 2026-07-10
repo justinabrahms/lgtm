@@ -9,6 +9,11 @@ receivers:
 processors:
   batch:
     timeout: 10s
+  # Claude Code (and many OTLP clients) emit Delta-temporality counters, which
+  # the prometheusremotewrite exporter silently drops. Convert to cumulative so
+  # Prometheus can ingest them.
+  deltatocumulative:
+    max_streams: 5000
 
 exporters:
   # Export traces to Tempo
@@ -42,7 +47,7 @@ service:
 
     metrics:
       receivers: [otlp]
-      processors: [batch]
+      processors: [deltatocumulative, batch]
       exporters: [prometheusremotewrite, debug]
 
     logs:
